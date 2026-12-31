@@ -15,7 +15,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import type { ReceiptDetailBundle } from '../types/portal';
 import { formatInr } from '../utils/finance';
-import { downloadReceiptPdf } from '../utils/pdfReceipt';
+import { downloadReceiptPdf, getSyncedBreakdownItems } from '../utils/pdfReceipt';
 import { BRAND_LOGO_URL, ErrorBanner, StatusTag } from './UiPrimitives';
 
 export function ReceiptPreviewModal({
@@ -56,9 +56,13 @@ export function ReceiptPreviewModal({
 
   const handleDownloadPdf = async () => {
     if (!bundle) return;
-    await downloadReceiptPdf(bundle);
-    await apiFetch(`/api/receipts/${bundle.receipt.id}/reprint`, { method: 'POST' }).catch(() => undefined);
-    void loadBundle();
+    try {
+      await downloadReceiptPdf(bundle);
+      await apiFetch(`/api/receipts/${bundle.receipt.id}/reprint`, { method: 'POST' }).catch(() => undefined);
+      void loadBundle();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to generate PDF receipt');
+    }
   };
 
   const handlePrint = async () => {
@@ -398,7 +402,7 @@ export function ReceiptPreviewModal({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E8E6EC]">
-                      {bundle.items.map((item) => (
+                      {getSyncedBreakdownItems(bundle.receipt, bundle.items).map((item) => (
                         <tr key={item.id}>
                           <td className="py-2 px-3 font-mono tabular-nums text-[#777481]">{item.sNo}</td>
                           <td className="py-2 px-3 text-[#25212B]">{item.particulars}</td>

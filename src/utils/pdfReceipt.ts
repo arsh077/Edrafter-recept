@@ -88,6 +88,52 @@ export function computeBreakdownLine(item: ReceiptItemRow, orderQuantity: number
   };
 }
 
+export function getSyncedBreakdownItems(
+  receipt: ReceiptDetailBundle['receipt'],
+  items: ReceiptItemRow[]
+): ReceiptItemRow[] {
+  const expectedGrandTotal = roundInr(receipt.grandTotal);
+  if (items.length > 0) {
+    const itemsSum = roundInr(items.reduce((sum, it) => sum + Number(it.amount || 0), 0));
+    if (Math.abs(itemsSum - expectedGrandTotal) < 0.01) {
+      return [...items].sort((a, b) => a.sNo - b.sNo);
+    }
+  }
+
+  const rebuilt: ReceiptItemRow[] = [];
+  let sNo = 1;
+  const pushRow = (amountRaw: string | number, particulars: string, itemType: string, negate = false) => {
+    const amt = roundInr(amountRaw);
+    if (amt > 0) {
+      rebuilt.push({
+        id: sNo,
+        receiptId: receipt.id,
+        sNo: sNo++,
+        particulars,
+        amount: (negate ? -amt : amt).toFixed(2),
+        itemType,
+      });
+    }
+  };
+
+  pushRow(receipt.serviceAmount, 'Professional / Service Fee', 'charge');
+  pushRow(receipt.governmentFee, 'Government / Statutory Fee', 'charge');
+  pushRow(receipt.stampDuty, 'Non-Judicial e-Stamp Duty', 'charge');
+  pushRow(receipt.notaryFee, 'Notary & Attestation Charges', 'charge');
+  pushRow(receipt.courierCharge, 'Express Courier & Dispatch Charges', 'charge');
+  pushRow(receipt.otherCharges, 'Additional Documentation Charges', 'charge');
+  pushRow(receipt.discount, 'Less: Discount', 'discount', true);
+  pushRow(receipt.cgstAmount, `CGST @ ${receipt.cgstRate}%`, 'tax');
+  pushRow(receipt.sgstAmount, `SGST @ ${receipt.sgstRate}%`, 'tax');
+  pushRow(receipt.igstAmount, `IGST @ ${receipt.igstRate}%`, 'tax');
+
+  if (rebuilt.length > 0) {
+    return rebuilt;
+  }
+
+  return [...items].sort((a, b) => a.sNo - b.sNo);
+}
+
 function loadImageAsDataUrl(url: string, maxWidth = 1200): Promise<PdfImageAsset | null> {
   if (typeof window === 'undefined' || typeof Image === 'undefined') {
     return Promise.resolve(null);
@@ -492,10 +538,11 @@ export async function buildReceiptPdf(
     doc.text(row.wrapped, marginLeft + colW + colGap + 3, oyRight);
     oyRight += row.wrapped.length * 3.6;
   }
-  y = ordBoxTop + ordBoxH + 4.5;
+  y = ordBoxTop + ordBoxH + 3.5;
 
   // PAYMENT BREAKDOWN TABLE (automatic multi-page splitting + repeated header)
-  const breakdownLines = items.map((item) => computeBreakdownLine(item, order.quantity));
+  const syncedItems = getSyncedBreakdownItems(receipt, items);
+  const breakdownLines = syncedItems.map((item) => computeBreakdownLine(item, order.quantity));
   if (y + 18 > maxContentY) {
     y = addNewPage();
   }
@@ -545,20 +592,30 @@ export async function buildReceiptPdf(
     y += rowH;
   }
 
-  // Grand Total footer row in table
-  if (y + 7 > maxContentY) {
+  // Taxable Amount + Grand Total footer rows in table (synced with Receipt Preview)
+  if (y + 12 > maxContentY) {
     y = addNewPage();
     y = drawBreakdownTableHeader(doc, marginLeft, y, contentWidth);
   }
+  doc.setFillColor(247, 248, 250);
+  doc.setDrawColor(...PDF_PALETTE.border);
+  doc.rect(marginLeft, y, contentWidth, 5.5, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.0);
+  doc.setTextColor(...PDF_PALETTE.text);
+  doc.text('Taxable Amount', colPart, y + 3.9);
+  doc.text(formatPdfInr(receipt.taxableAmount), colTotal, y + 3.9, { align: 'right' });
+  y += 5.5;
+
   doc.setFillColor(...PDF_PALETTE.tableHeader);
   doc.setDrawColor(...PDF_PALETTE.border);
-  doc.rect(marginLeft, y, contentWidth, 6.8, 'FD');
+  doc.rect(marginLeft, y, contentWidth, 6.2, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(...PDF_PALETTE.primary);
-  doc.text('Grand Total', colPart, y + 4.6);
-  doc.text(formatPdfInr(receipt.grandTotal), colTotal, y + 4.6, { align: 'right' });
-  y += 10.5;
+  doc.text('Grand Total', colPart, y + 4.3);
+  doc.text(formatPdfInr(receipt.grandTotal), colTotal, y + 4.3, { align: 'right' });
+  y += 9.2;
 
   // TRANSACTION DETAILS & PAYMENT SUMMARY (keep block together; never split mid-card)
   const txRows: Array<[string, string]> = [
@@ -688,7 +745,7 @@ export async function buildReceiptPdf(
   doc.setFontSize(8.2);
   doc.setTextColor(...PDF_PALETTE.primary);
   doc.text(wordsLines, marginLeft + 4.5, y + 4.6);
-  y += wordsBoxH + 4.5;
+  y += wordsBoxH + 3.5;
 
   // ACKNOWLEDGEMENT & TERMS
   const terms = companySettings?.termsAndConditions?.length

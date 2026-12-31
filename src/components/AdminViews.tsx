@@ -3,6 +3,7 @@ import { Download, Plus, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import type { AuditLogEntry, CompanySettings, ServiceItem } from '../types/portal';
 import { formatInr } from '../utils/finance';
+import { exportLocalBackupJson } from '../utils/localApi';
 import { BRAND_LOGO_URL, ErrorBanner, ModalShell, StatusTag, TableSkeleton } from './UiPrimitives';
 
 interface StaffUser {
@@ -519,7 +520,7 @@ export function ServicesManagementView() {
 }
 
 export function CompanySettingsView() {
-  const { apiFetch, user, refreshProfile, token } = useAuth();
+  const { apiFetch, user, refreshProfile, isLocalMode } = useAuth();
   const [settings, setSettings] = useState<CompanySettings | null>(null);
   const [methods, setMethods] = useState<Array<{ id: number; name: string; code: string; isActive: boolean }>>([]);
   const [loading, setLoading] = useState(true);
@@ -592,13 +593,31 @@ export function CompanySettingsView() {
           </p>
         </div>
         {user?.roleSlug === 'super_admin' && (
-          <a
-            href={`/api/backup?token=${encodeURIComponent(token || '')}`}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#310D35] bg-white border border-[#E8E6EC] rounded-lg hover:bg-[#F7F8FA]"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export JSON Backup</span>
-          </a>
+          isLocalMode ? (
+            <button
+              type="button"
+              onClick={() => {
+                const blob = new Blob([exportLocalBackupJson()], { type: 'application/json' });
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = `edrafter-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                a.click();
+                URL.revokeObjectURL(a.href);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#310D35] bg-white border border-[#E8E6EC] rounded-lg hover:bg-[#F7F8FA]"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export JSON Backup</span>
+            </button>
+          ) : (
+            <a
+              href="/api/backup"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#310D35] bg-white border border-[#E8E6EC] rounded-lg hover:bg-[#F7F8FA]"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export JSON Backup</span>
+            </a>
+          )
         )}
       </div>
 

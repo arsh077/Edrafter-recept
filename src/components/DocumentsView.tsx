@@ -5,7 +5,7 @@ import type { DocumentRecord, OrderRecord } from '../types/portal';
 import { EmptyState, ErrorBanner, StatusTag, TableSkeleton } from './UiPrimitives';
 
 export function DocumentsView() {
-  const { apiFetch, token } = useAuth();
+  const { apiFetch } = useAuth();
   const [docs, setDocs] = useState<DocumentRecord[]>([]);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -216,7 +216,7 @@ export function DocumentsView() {
                     </td>
                     <td className="py-3 px-4 text-right">
                       <a
-                        href={`/api/documents/${d.id}/download?token=${encodeURIComponent(token || '')}`}
+                        href={`/api/documents/${d.id}/download`}
                         className="inline-flex items-center gap-1 text-[#310D35] font-medium hover:underline"
                       >
                         <Download className="w-3.5 h-3.5" />

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { formatInr } from '../utils/finance';
+import { verifyReceiptTokenLocal } from '../utils/localApi';
 import { BRAND_LOGO_URL, StatusTag } from './UiPrimitives';
 
 interface VerificationResult {
@@ -39,12 +40,18 @@ export function VerifyReceiptPage({
   useEffect(() => {
     let active = true;
     fetch(`/api/public/verify-receipt/${encodeURIComponent(token)}`)
-      .then((r) => r.json())
+      .then(async (r) => {
+        const ct = r.headers.get('content-type') || '';
+        if (!ct.includes('application/json') || r.status === 404) {
+          return verifyReceiptTokenLocal(token);
+        }
+        return r.json();
+      })
       .then((json) => {
         if (active) setResult(json);
       })
       .catch(() => {
-        if (active) setResult({ verified: false, message: 'Unable to reach verification service.' });
+        if (active) setResult(verifyReceiptTokenLocal(token));
       })
       .finally(() => {
         if (active) setLoading(false);

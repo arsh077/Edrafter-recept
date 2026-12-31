@@ -54,6 +54,7 @@ export function ReceiptsView({
   const [lookupsLoading, setLookupsLoading] = useState(false);
   const [createError, setCreateError] = useState('');
   const [creating, setCreating] = useState(false);
+  const [autoSyncAmount, setAutoSyncAmount] = useState(true);
 
   // Existing Order Receipt state
   const [selectedOrderId, setSelectedOrderId] = useState('');
@@ -132,6 +133,27 @@ export function ReceiptsView({
   const openCreateReceiptModal = async () => {
     setCreateError('');
     setCreateMode('existing_order');
+    setAutoSyncAmount(true);
+    setDirectOrder({
+      serviceId: '',
+      serviceCategory: 'Rent Agreement',
+      serviceName: '',
+      documentName: '',
+      documentReferenceNumber: '',
+      deliveryMethod: 'Email',
+      quantity: 1,
+      description: '',
+      serviceFee: 0,
+      governmentFee: 0,
+      stampDuty: 0,
+      notaryCharges: 0,
+      courierCharges: 0,
+      otherCharges: 0,
+      discount: 0,
+      cgstRate: Number(companySettings?.defaultCgstRate ?? 9),
+      sgstRate: Number(companySettings?.defaultSgstRate ?? 9),
+      igstRate: Number(companySettings?.defaultIgstRate ?? 0),
+    });
     setShowCreateModal(true);
     setLookupsLoading(true);
     try {
@@ -211,7 +233,21 @@ export function ReceiptsView({
   const applyServicePreset = (serviceId: string) => {
     const srv = servicesList.find((s) => String(s.id) === serviceId);
     if (!srv) {
-      setDirectOrder((d) => ({ ...d, serviceId }));
+      setDirectOrder((d) => ({
+        ...d,
+        serviceId: '',
+        serviceFee: 0,
+        governmentFee: 0,
+        stampDuty: 0,
+        notaryCharges: 0,
+        courierCharges: 0,
+        otherCharges: 0,
+        discount: 0,
+        cgstRate: Number(companySettings?.defaultCgstRate ?? 9),
+        sgstRate: Number(companySettings?.defaultSgstRate ?? 9),
+        igstRate: Number(companySettings?.defaultIgstRate ?? 0),
+      }));
+      setAutoSyncAmount(true);
       return;
     }
     const gstHalf = srv.gstApplicable ? Number(srv.gstRate) / 2 : 0;
@@ -243,8 +279,19 @@ export function ReceiptsView({
       sgstRate: gstHalf,
       igstRate: 0,
     }));
+    setAutoSyncAmount(true);
     setPaymentInfo((p) => ({ ...p, amount: calc.grandTotal, paymentType: 'Full Payment' }));
   };
+
+  useEffect(() => {
+    if (showCreateModal && createMode === 'direct' && autoSyncAmount) {
+      setPaymentInfo((p) =>
+        p.amount === directFinCalc.grandTotal
+          ? p
+          : { ...p, amount: directFinCalc.grandTotal, paymentType: 'Full Payment' }
+      );
+    }
+  }, [showCreateModal, createMode, autoSyncAmount, directFinCalc.grandTotal]);
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -471,9 +518,12 @@ export function ReceiptsView({
                 type="button"
                 onClick={() => {
                   setCreateMode('direct');
-                  if (directFinCalc.grandTotal > 0) {
-                    setPaymentInfo((p) => ({ ...p, amount: directFinCalc.grandTotal }));
-                  }
+                  setAutoSyncAmount(true);
+                  setPaymentInfo((p) => ({
+                    ...p,
+                    amount: directFinCalc.grandTotal,
+                    paymentType: 'Full Payment',
+                  }));
                 }}
                 className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors ${
                   createMode === 'direct'
@@ -775,7 +825,7 @@ export function ReceiptsView({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-1">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
                     <div>
                       <label htmlFor="cr-fee-srv" className="block text-[11px] text-[#777481] mb-1">Service Fee (₹)</label>
                       <input
@@ -813,7 +863,7 @@ export function ReceiptsView({
                       />
                     </div>
                     <div>
-                      <label htmlFor="cr-fee-notary" className="block text-[11px] text-[#777481] mb-1">Notary / Courier (₹)</label>
+                      <label htmlFor="cr-fee-notary" className="block text-[11px] text-[#777481] mb-1">Notary Charges (₹)</label>
                       <input
                         id="cr-fee-notary"
                         type="number"
@@ -821,6 +871,30 @@ export function ReceiptsView({
                         step="0.01"
                         value={directOrder.notaryCharges}
                         onChange={(e) => setDirectOrder((d) => ({ ...d, notaryCharges: parseFloat(e.target.value) || 0 }))}
+                        className="w-full px-2.5 py-1.5 text-xs font-mono border border-[#E8E6EC] rounded"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="cr-fee-courier" className="block text-[11px] text-[#777481] mb-1">Courier Charges (₹)</label>
+                      <input
+                        id="cr-fee-courier"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={directOrder.courierCharges}
+                        onChange={(e) => setDirectOrder((d) => ({ ...d, courierCharges: parseFloat(e.target.value) || 0 }))}
+                        className="w-full px-2.5 py-1.5 text-xs font-mono border border-[#E8E6EC] rounded"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="cr-fee-other" className="block text-[11px] text-[#777481] mb-1">Other Charges (₹)</label>
+                      <input
+                        id="cr-fee-other"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={directOrder.otherCharges}
+                        onChange={(e) => setDirectOrder((d) => ({ ...d, otherCharges: parseFloat(e.target.value) || 0 }))}
                         className="w-full px-2.5 py-1.5 text-xs font-mono border border-[#E8E6EC] rounded"
                       />
                     </div>
@@ -839,7 +913,7 @@ export function ReceiptsView({
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#E8E6EC] text-xs">
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
                       <label className="inline-flex items-center gap-1.5">
                         <span className="text-[#777481]">CGST %</span>
                         <input
@@ -862,8 +936,22 @@ export function ReceiptsView({
                           className="w-14 px-2 py-1 text-xs font-mono border border-[#E8E6EC] rounded"
                         />
                       </label>
+                      <label className="inline-flex items-center gap-1.5">
+                        <span className="text-[#777481]">IGST %</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.5"
+                          value={directOrder.igstRate}
+                          onChange={(e) => setDirectOrder((d) => ({ ...d, igstRate: parseFloat(e.target.value) || 0 }))}
+                          className="w-14 px-2 py-1 text-xs font-mono border border-[#E8E6EC] rounded"
+                        />
+                      </label>
                     </div>
-                    <div className="flex items-center gap-4">
+                    <div className="flex flex-wrap items-center gap-4">
+                      <span className="text-[#777481]">
+                        Subtotal: <strong className="font-mono">{formatInr(directFinCalc.taxableAmount)}</strong>
+                      </span>
                       <span className="text-[#777481]">
                         GST: <strong className="font-mono">{formatInr(directFinCalc.totalGst)}</strong>
                       </span>
@@ -872,10 +960,17 @@ export function ReceiptsView({
                       </span>
                       <button
                         type="button"
-                        onClick={() => setPaymentInfo((p) => ({ ...p, amount: directFinCalc.grandTotal }))}
+                        onClick={() => {
+                          setAutoSyncAmount(true);
+                          setPaymentInfo((p) => ({
+                            ...p,
+                            amount: directFinCalc.grandTotal,
+                            paymentType: 'Full Payment',
+                          }));
+                        }}
                         className="text-[#008C98] underline font-medium"
                       >
-                        Match Amount
+                        {autoSyncAmount ? 'Auto-synced' : 'Sync Amount'}
                       </button>
                     </div>
                   </div>
@@ -890,9 +985,33 @@ export function ReceiptsView({
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label htmlFor="cr-amount" className="block text-xs font-medium text-[#25212B] mb-1">
-                    Amount Received (INR) *
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label htmlFor="cr-amount" className="block text-xs font-medium text-[#25212B] whitespace-nowrap">
+                      Amount Received (INR) *
+                    </label>
+                    {createMode === 'direct' && (
+                      <span className="text-[11px] font-medium text-[#008C98] whitespace-nowrap shrink-0">
+                        {autoSyncAmount ? (
+                          'Auto-synced'
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAutoSyncAmount(true);
+                              setPaymentInfo((p) => ({
+                                ...p,
+                                amount: directFinCalc.grandTotal,
+                                paymentType: 'Full Payment',
+                              }));
+                            }}
+                            className="underline"
+                          >
+                            Sync ({formatInr(directFinCalc.grandTotal)})
+                          </button>
+                        )}
+                      </span>
+                    )}
+                  </div>
                   <input
                     id="cr-amount"
                     type="number"
@@ -900,7 +1019,21 @@ export function ReceiptsView({
                     min="1"
                     step="0.01"
                     value={paymentInfo.amount}
-                    onChange={(e) => setPaymentInfo((p) => ({ ...p, amount: parseFloat(e.target.value) || 0 }))}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value) || 0;
+                      if (createMode === 'direct') {
+                        const matchesTotal = Math.abs(val - directFinCalc.grandTotal) < 0.01;
+                        setAutoSyncAmount(matchesTotal);
+                        setPaymentInfo((p) => ({
+                          ...p,
+                          amount: val,
+                          paymentType:
+                            val < directFinCalc.grandTotal && val > 0 ? 'Advance Payment' : 'Full Payment',
+                        }));
+                      } else {
+                        setPaymentInfo((p) => ({ ...p, amount: val }));
+                      }
+                    }}
                     className="w-full px-3 py-1.5 text-sm font-mono tabular-nums border border-[#E8E6EC] rounded-lg"
                   />
                 </div>

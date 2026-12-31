@@ -77,7 +77,7 @@ export function OrdersView({
   onPreviewReceipt: (receiptId: number) => void;
   onRecordPaymentForOrder: (orderId: number) => void;
 }) {
-  const { apiFetch, hasPermission, user, token } = useAuth();
+  const { apiFetch, hasPermission, user } = useAuth();
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [services, setServices] = useState<ServiceItem[]>([]);
@@ -514,7 +514,7 @@ export function OrdersView({
                     <div className="flex items-center gap-2">
                       <StatusTag status={d.approvalStatus} />
                       <a
-                        href={`/api/documents/${d.id}/download?token=${encodeURIComponent(token || '')}`}
+                        href={`/api/documents/${d.id}/download`}
                         className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#008C98] border border-[#E8E6EC] rounded hover:bg-[#F7F8FA]"
                       >
                         <Download className="w-3.5 h-3.5" />

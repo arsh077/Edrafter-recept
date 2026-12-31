@@ -12,7 +12,6 @@ import {
   FolderOpen,
   History,
   LayoutDashboard,
-  LogOut,
   Menu,
   ReceiptText,
   Settings,
@@ -23,7 +22,6 @@ import {
 import { AuthProvider, useAuth } from './context/AuthContext';
 import type { PortalTab } from './types/portal';
 import { BRAND_LOGO_URL } from './components/UiPrimitives';
-import { LoginView } from './components/LoginView';
 import { DashboardView } from './components/DashboardView';
 import { CustomersView } from './components/CustomersView';
 import { OrdersView } from './components/OrdersView';
@@ -62,7 +60,7 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 function PortalShell() {
-  const { user, companySettings, loading, logout, hasPermission } = useAuth();
+  const { user, companySettings, loading, hasPermission } = useAuth();
   const [activeTab, setActiveTab] = useState<PortalTab>('dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
@@ -91,7 +89,7 @@ function PortalShell() {
     );
   }
 
-  if (loading) {
+  if (loading || !user) {
     return (
       <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
         <div className="bg-white border border-[#E8E6EC] rounded-xl px-8 py-6 text-center space-y-3">
@@ -104,10 +102,6 @@ function PortalShell() {
         </div>
       </div>
     );
-  }
-
-  if (!user) {
-    return <LoginView />;
   }
 
   const visibleNav = NAV_ITEMS.filter((item) => !item.permission || hasPermission(item.permission));
@@ -185,14 +179,6 @@ function PortalShell() {
               <p className="text-[#008C98] font-medium truncate">{user.roleName}</p>
               <p className="text-[11px] text-[#777481] truncate">{user.email}</p>
             </div>
-            <button
-              type="button"
-              onClick={logout}
-              className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#25212B] bg-white border border-[#E8E6EC] rounded-lg hover:bg-[#FEF2F2] hover:text-[#991B1B] hover:border-[#FECACA] transition-colors"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Sign Out</span>
-            </button>
           </div>
         </div>
       </aside>

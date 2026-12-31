@@ -10,6 +10,7 @@ import {
   calculateWatermarkBox,
   computeBreakdownLine,
   formatPdfInr,
+  getSyncedBreakdownItems,
   type PdfImageAsset,
 } from './pdfReceipt';
 
@@ -333,3 +334,23 @@ test('Scenario 5: partially paid receipt renders remaining balance, previously p
   assert.ok(rawPdf.includes('Rs. 4,810.00'));
   assert.ok(rawPdf.includes('Rupees Three Thousand Only'));
 });
+
+test('getSyncedBreakdownItems reconciles missing/stale items with receipt totals and PDF renders Taxable Amount footer', async () => {
+  const bundle = makeSampleBundle({ items: [] });
+  const synced = getSyncedBreakdownItems(bundle.receipt, bundle.items);
+  assert.equal(synced.length, 4);
+  assert.equal(synced[0].particulars, 'Professional / Service Fee');
+  assert.equal(synced[1].particulars, 'Government / Statutory Fee');
+
+  const doc = await buildReceiptPdf(bundle, {
+    logoAsset: LOGO_ASSET,
+    watermarkAsset: WATERMARK_ASSET,
+    qrCodeDataUrl: null,
+  });
+  const rawPdf = doc.output();
+  assert.ok(rawPdf.includes('Taxable Amount'));
+  assert.ok(rawPdf.includes('Grand Total'));
+  assert.ok(rawPdf.includes('Rs. 9,000.00'));
+  assert.ok(rawPdf.includes('Rs. 9,810.00'));
+});
+

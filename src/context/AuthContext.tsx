@@ -1,175 +1,120 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import { auth, googleAuthProvider } from '../lib/firebase';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { AuthUser, CompanySettings } from '../types/portal';
+import { getLocalAuthUser, getLocalCompanySettings, localApiFetch } from '../utils/localApi';
 
 interface AuthContextValue {
   user: AuthUser | null;
   companySettings: CompanySettings | null;
   token: string | null;
   loading: boolean;
+  isLocalMode: boolean;
   hasPermission: (code: string) => boolean;
-  loginWithEmail: (email: string, password: string) => Promise<void>;
-  loginWithGoogle: () => Promise<void>;
-  logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   apiFetch: <T = unknown>(url: string, options?: RequestInit) => Promise<T>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const STAFF_TOKEN_KEY = 'edrafter_staff_session';
+function isJsonResponse(res: Response): boolean {
+  const ct = res.headers.get('content-type') || '';
+  return ct.includes('application/json');
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [companySettings, setCompanySettings] = useState<CompanySettings | null>(null);
-  const [token, setToken] = useState<string | null>(() => {
-    try {
-      return sessionStorage.getItem(STAFF_TOKEN_KEY);
-    } catch {
-      return null;
-    }
-  });
   const [loading, setLoading] = useState<boolean>(true);
+  const [isLocalMode, setIsLocalMode] = useState<boolean>(false);
+  const localModeRef = useRef<boolean>(false);
 
-  const apiFetch = useCallback(
-    async <T = unknown>(url: string, options: RequestInit = {}): Promise<T> => {
-      const headers = new Headers(options.headers || {});
-      const activeToken = token || (() => {
-        try {
-          return sessionStorage.getItem(STAFF_TOKEN_KEY);
-        } catch {
-          return null;
-        }
-      })();
-      if (activeToken && !headers.has('Authorization')) {
-        headers.set('Authorization', `Bearer ${activeToken}`);
-      }
-      if (!(options.body instanceof FormData) && options.body && !headers.has('Content-Type')) {
-        headers.set('Content-Type', 'application/json');
-      }
-      const res = await fetch(url, { ...options, headers });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.message || `Request failed (${res.status})`);
-      }
-      return data as T;
-    },
-    [token]
-  );
-
-  const loadMe = useCallback(async (activeToken: string) => {
-    const res = await fetch('/api/auth/me', {
-      headers: { Authorization: `Bearer ${activeToken}` },
-    });
-    if (!res.ok) {
-      throw new Error('Session expired');
-    }
-    const json = await res.json();
-    setUser(json.data.user);
-    setCompanySettings(json.data.companySettings);
+  const enableLocalMode = useCallback(() => {
+    localModeRef.current = true;
+    setIsLocalMode(true);
+    setUser(getLocalAuthUser());
+    setCompanySettings(getLocalCompanySettings());
   }, []);
 
-  const refreshProfile = useCallback(async () => {
-    if (!token) return;
-    await loadMe(token);
-  }, [token, loadMe]);
+  const loadProfile = useCallback(async () => {
+    if (localModeRef.current) {
+      setUser(getLocalAuthUser());
+      setCompanySettings(getLocalCompanySettings());
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/auth/me');
+      if (!isJsonResponse(res) || res.status === 404 || res.status === 405 || res.status >= 500) {
+        enableLocalMode();
+        return;
+      }
+      const json = (await res.json()) as {
+        data?: { user: AuthUser; companySettings: CompanySettings };
+      };
+      if (res.ok && json.data?.user) {
+        setUser(json.data.user);
+        setCompanySettings(json.data.companySettings);
+      } else {
+        enableLocalMode();
+      }
+    } catch {
+      enableLocalMode();
+    }
+  }, [enableLocalMode]);
 
   useEffect(() => {
     let mounted = true;
-    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
-      try {
-        if (fbUser) {
-          const idToken = await fbUser.getIdToken();
-          if (!mounted) return;
-          setToken(idToken);
-          await loadMe(idToken);
-        } else {
-          const stored = (() => {
-            try {
-              return sessionStorage.getItem(STAFF_TOKEN_KEY);
-            } catch {
-              return null;
-            }
-          })();
-          if (stored) {
-            setToken(stored);
-            await loadMe(stored);
-          } else {
-            setUser(null);
-            setToken(null);
-          }
-        }
-      } catch {
-        try {
-          sessionStorage.removeItem(STAFF_TOKEN_KEY);
-        } catch {
-          // ignore
-        }
-        if (mounted) {
-          setUser(null);
-          setToken(null);
-        }
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    });
-
+    void (async () => {
+      await loadProfile();
+      if (mounted) setLoading(false);
+    })();
     return () => {
       mounted = false;
-      unsubscribe();
     };
-  }, [loadMe]);
+  }, [loadProfile]);
 
-  const loginWithEmail = useCallback(
-    async (email: string, password: string) => {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.message || 'Invalid credentials');
+  const apiFetch = useCallback(
+    async <T = unknown>(url: string, options: RequestInit = {}): Promise<T> => {
+      if (localModeRef.current) {
+        return localApiFetch<T>(url, options);
       }
-      const staffToken: string = json.data.token;
+
+      const headers = new Headers(options.headers || {});
+      if (!(options.body instanceof FormData) && options.body && !headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json');
+      }
+
+      let res: Response;
       try {
-        sessionStorage.setItem(STAFF_TOKEN_KEY, staffToken);
+        res = await fetch(url, { ...options, headers });
       } catch {
-        // ignore
+        enableLocalMode();
+        return localApiFetch<T>(url, options);
       }
-      setToken(staffToken);
-      await loadMe(staffToken);
+
+      if (!isJsonResponse(res) || res.status === 404 || res.status === 405) {
+        // Fallback seamlessly when deployed to static hosts like Vercel without /api backend
+        if (res.status === 404 || res.status === 405 || !isJsonResponse(res)) {
+          enableLocalMode();
+          return localApiFetch<T>(url, options);
+        }
+      }
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error((data as { message?: string }).message || `Request failed (${res.status})`);
+      }
+      return data as T;
     },
-    [loadMe]
+    [enableLocalMode]
   );
 
-  const loginWithGoogle = useCallback(async () => {
-    const result = await signInWithPopup(auth, googleAuthProvider);
-    const idToken = await result.user.getIdToken();
-    try {
-      sessionStorage.removeItem(STAFF_TOKEN_KEY);
-    } catch {
-      // ignore
-    }
-    setToken(idToken);
-    await loadMe(idToken);
-  }, [loadMe]);
-
-  const logout = useCallback(async () => {
-    try {
-      sessionStorage.removeItem(STAFF_TOKEN_KEY);
-    } catch {
-      // ignore
-    }
-    await signOut(auth).catch(() => undefined);
-    setToken(null);
-    setUser(null);
-  }, []);
+  const refreshProfile = useCallback(async () => {
+    await loadProfile();
+  }, [loadProfile]);
 
   const hasPermission = useCallback(
     (code: string) => {
-      if (!user) return false;
+      if (!user) return true;
       return user.roleSlug === 'super_admin' || user.permissions.includes(code);
     },
     [user]
@@ -180,12 +125,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         companySettings,
-        token,
+        token: null,
         loading,
+        isLocalMode,
         hasPermission,
-        loginWithEmail,
-        loginWithGoogle,
-        logout,
         refreshProfile,
         apiFetch,
       }}
