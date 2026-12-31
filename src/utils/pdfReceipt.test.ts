@@ -11,6 +11,7 @@ import {
   computeBreakdownLine,
   formatPdfInr,
   getSyncedBreakdownItems,
+  sanitizeReceiptTerms,
   type PdfImageAsset,
 } from './pdfReceipt';
 
@@ -32,6 +33,11 @@ const WATERMARK_ASSET = loadPngAssetFromDisk(
   'public/assets/aistudio/edrafter_logo_watermark_light_841bec48.png',
   2048,
   692
+);
+const SIGNATURE_ASSET = loadPngAssetFromDisk(
+  'public/assets/aistudio/1798707467325_8fadf528.png',
+  2304,
+  1728
 );
 
 function makeSampleBundle(overrides?: {
@@ -234,13 +240,12 @@ test('computeBreakdownLine splits multi-quantity service items accurately', () =
   assert.equal(formatPdfInr(600), 'Rs. 600.00');
 });
 
-test('Scenario 1: standard one-page payment receipt fits on 1 page with watermark & QR', async () => {
-  const qrDataUrl = await QRCode.toDataURL('https://www.edrafter.in/verify-receipt/tok_verify_sample_42');
+test('Scenario 1: standard one-page payment receipt fits on 1 page with watermark & signature (no QR or digital badge)', async () => {
   const bundle = makeSampleBundle();
   const doc = await buildReceiptPdf(bundle, {
     logoAsset: LOGO_ASSET,
     watermarkAsset: WATERMARK_ASSET,
-    qrCodeDataUrl: qrDataUrl,
+    signatureAsset: SIGNATURE_ASSET,
   });
 
   assert.equal(doc.getNumberOfPages(), 1);
@@ -249,8 +254,15 @@ test('Scenario 1: standard one-page payment receipt fits on 1 page with watermar
   assert.ok(rawPdf.includes('PAYMENT RECEIPT'));
   assert.ok(rawPdf.includes('LSI/PR/2026-27/00042'));
   assert.ok(rawPdf.includes('Page 1 of 1'));
-  // Ensure watermark alias/XObject image was embedded
+  assert.ok(!rawPdf.includes('DIGITALLY VERIFIED RECEIPT'));
+  assert.ok(!rawPdf.includes('Scan to Verify Online'));
+  assert.ok(!rawPdf.includes('scanning the QR code'));
+  // Ensure image XObjects (logo, watermark, signature) were embedded
   assert.ok(rawPdf.includes('/XObject'));
+  assert.deepEqual(
+    sanitizeReceiptTerms(['This payment receipt is system-generated and verifiable online via the embedded QR code.']),
+    ['This payment receipt is system-generated and bears the authorized signature.']
+  );
 });
 
 test('Scenario 2: two-page payment receipt cleanly overflows terms/items onto Page 2 with Page 1 of 2 / Page 2 of 2', async () => {
@@ -262,6 +274,7 @@ test('Scenario 2: two-page payment receipt cleanly overflows terms/items onto Pa
   const doc = await buildReceiptPdf(bundle, {
     logoAsset: LOGO_ASSET,
     watermarkAsset: WATERMARK_ASSET,
+    signatureAsset: SIGNATURE_ASSET,
     qrCodeDataUrl: qrDataUrl,
   });
 
@@ -281,6 +294,7 @@ test('Scenario 3: receipt with very long customer address wraps cleanly without 
   const doc = await buildReceiptPdf(bundle, {
     logoAsset: LOGO_ASSET,
     watermarkAsset: WATERMARK_ASSET,
+    signatureAsset: SIGNATURE_ASSET,
     qrCodeDataUrl: qrDataUrl,
   });
 
@@ -303,6 +317,7 @@ test('Scenario 4: receipt with 32 charge items repeats breakdown header across p
   const doc = await buildReceiptPdf(bundle, {
     logoAsset: LOGO_ASSET,
     watermarkAsset: WATERMARK_ASSET,
+    signatureAsset: SIGNATURE_ASSET,
     qrCodeDataUrl: qrDataUrl,
   });
 
@@ -325,6 +340,7 @@ test('Scenario 5: partially paid receipt renders remaining balance, previously p
   const doc = await buildReceiptPdf(bundle, {
     logoAsset: LOGO_ASSET,
     watermarkAsset: WATERMARK_ASSET,
+    signatureAsset: SIGNATURE_ASSET,
     qrCodeDataUrl: qrDataUrl,
   });
 
@@ -345,6 +361,7 @@ test('getSyncedBreakdownItems reconciles missing/stale items with receipt totals
   const doc = await buildReceiptPdf(bundle, {
     logoAsset: LOGO_ASSET,
     watermarkAsset: WATERMARK_ASSET,
+    signatureAsset: SIGNATURE_ASSET,
     qrCodeDataUrl: null,
   });
   const rawPdf = doc.output();

@@ -4,6 +4,7 @@ import { formatInr, roundInr } from './finance';
 
 export const BRAND_LOGO_URL = '/assets/aistudio/eDrafter_s_Legal_Solutions_Logo_dcc73c7d.png';
 export const WATERMARK_ASSET_URL = '/assets/aistudio/edrafter_logo_watermark_light_841bec48.png';
+export const AUTHORIZED_SIGNATURE_URL = '/assets/aistudio/1798707467325_8fadf528.png';
 
 // Exact A4 Portrait geometry (210mm x 297mm) with 36pt top/bottom & 42pt left/right margins
 const PT_TO_MM = 25.4 / 72;
@@ -38,8 +39,17 @@ export interface PdfImageAsset {
 export interface PdfRenderOptions {
   logoAsset?: PdfImageAsset | null;
   watermarkAsset?: PdfImageAsset | null;
+  signatureAsset?: PdfImageAsset | null;
   qrCodeDataUrl?: string | null;
   save?: boolean;
+}
+
+export function sanitizeReceiptTerms(terms: string[]): string[] {
+  return terms.map((term) =>
+    term
+      .replace(/and verifiable online via the embedded QR code\.?/i, 'and bears the authorized signature.')
+      .replace(/verify authenticity anytime by scanning the QR code\.?/i, 'This receipt bears the authorized signatory stamp.')
+  );
 }
 
 export interface BreakdownLine {
@@ -158,6 +168,94 @@ function loadImageAsDataUrl(url: string, maxWidth = 1200): Promise<PdfImageAsset
           dataUrl: canvas.toDataURL('image/png'),
           width: canvas.width,
           height: canvas.height,
+        });
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+function loadSignatureAsDataUrl(url: string, maxWidth = 640): Promise<PdfImageAsset | null> {
+  if (typeof window === 'undefined' || typeof Image === 'undefined') {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const natW = img.naturalWidth || 640;
+        const natH = img.naturalHeight || 480;
+        const scale = natW > maxWidth ? maxWidth / natW : 1;
+        const workW = Math.max(1, Math.round(natW * scale));
+        const workH = Math.max(1, Math.round(natH * scale));
+        const work = document.createElement('canvas');
+        work.width = workW;
+        work.height = workH;
+        const ctx = work.getContext('2d');
+        if (!ctx) return resolve(null);
+        ctx.clearRect(0, 0, workW, workH);
+        ctx.drawImage(img, 0, 0, workW, workH);
+
+        const imgData = ctx.getImageData(0, 0, workW, workH);
+        const d = imgData.data;
+        let minX = workW;
+        let minY = workH;
+        let maxX = 0;
+        let maxY = 0;
+        let foundInk = false;
+
+        for (let y = 0; y < workH; y++) {
+          for (let x = 0; x < workW; x++) {
+            const idx = (y * workW + x) * 4;
+            const r = d[idx];
+            const g = d[idx + 1];
+            const b = d[idx + 2];
+            const a = d[idx + 3];
+            if (a === 0) continue;
+            // Knock out white/near-white background pixels cleanly while preserving soft blue ink edges
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            if (lum >= 242) {
+              d[idx + 3] = 0;
+            } else if (lum > 195) {
+              const alphaFactor = (242 - lum) / (242 - 195);
+              d[idx + 3] = Math.round(a * alphaFactor);
+            }
+            if (d[idx + 3] > 20) {
+              foundInk = true;
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        ctx.putImageData(imgData, 0, 0);
+
+        if (!foundInk) {
+          return resolve({ dataUrl: work.toDataURL('image/png'), width: workW, height: workH });
+        }
+
+        const pad = 6;
+        const cx = Math.max(0, minX - pad);
+        const cy = Math.max(0, minY - pad);
+        const cw = Math.min(workW - cx, maxX - minX + 1 + pad * 2);
+        const ch = Math.min(workH - cy, maxY - minY + 1 + pad * 2);
+
+        const out = document.createElement('canvas');
+        out.width = Math.max(1, cw);
+        out.height = Math.max(1, ch);
+        const outCtx = out.getContext('2d');
+        if (!outCtx) return resolve(null);
+        outCtx.drawImage(work, cx, cy, cw, ch, 0, 0, cw, ch);
+
+        resolve({
+          dataUrl: out.toDataURL('image/png'),
+          width: out.width,
+          height: out.height,
         });
       } catch {
         resolve(null);
@@ -354,15 +452,17 @@ export async function buildReceiptPdf(
   const { receipt, items, customer, order, payment, companySettings } = bundle;
 
   // Load assets (if not explicitly injected)
-  const [logoAsset, watermarkAsset] = await Promise.all([
+  const [logoAsset, watermarkAsset, signatureAsset] = await Promise.all([
     options.logoAsset !== undefined
       ? Promise.resolve(options.logoAsset)
       : loadImageAsDataUrl(companySettings?.logoUrl || BRAND_LOGO_URL, 720),
     options.watermarkAsset !== undefined
       ? Promise.resolve(options.watermarkAsset)
       : loadImageAsDataUrl(WATERMARK_ASSET_URL, 1100),
+    options.signatureAsset !== undefined
+      ? Promise.resolve(options.signatureAsset)
+      : loadSignatureAsDataUrl(AUTHORIZED_SIGNATURE_URL, 640),
   ]);
-  const qrDataUrl = options.qrCodeDataUrl !== undefined ? options.qrCodeDataUrl : bundle.qrCodeDataUrl;
 
   const addNewPage = (): number => {
     doc.addPage('a4', 'portrait');
@@ -748,9 +848,10 @@ export async function buildReceiptPdf(
   y += wordsBoxH + 3.5;
 
   // ACKNOWLEDGEMENT & TERMS
-  const terms = companySettings?.termsAndConditions?.length
+  const rawTerms = companySettings?.termsAndConditions?.length
     ? companySettings.termsAndConditions
     : ['This is a system-generated legal payment receipt issued upon verified realization of funds.'];
+  const terms = sanitizeReceiptTerms(rawTerms);
 
   if (y + 12 > maxContentY) {
     y = addNewPage();
@@ -783,7 +884,7 @@ export async function buildReceiptPdf(
 
   y += 2;
 
-  // SIGNATORY, STAMP, QR CODE & SUPPORT BLOCK (keep together on page!)
+  // AUTHORIZED SIGNATURE & SUPPORT BLOCK (keep together on page!)
   const closingBlockH = 31;
   if (y + closingBlockH > maxContentY) {
     y = addNewPage();
@@ -792,33 +893,25 @@ export async function buildReceiptPdf(
   doc.setDrawColor(...PDF_PALETTE.border);
   doc.rect(marginLeft, y, contentWidth, closingBlockH);
 
-  // Left: Company Stamp Box + Support Info + Thank You
-  doc.setDrawColor(...PDF_PALETTE.secondary);
-  doc.rect(marginLeft + 3.5, y + 3, 50, 14);
+  // Left: Company Thank You + Ref + Support Info
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.8);
-  doc.setTextColor(...PDF_PALETTE.secondary);
-  doc.text('DIGITALLY VERIFIED RECEIPT', marginLeft + 28.5, y + 7.5, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.3);
-  doc.setTextColor(...PDF_PALETTE.primary);
-  doc.text(companySettings?.companyName || 'eDrafter Legal Solutions', marginLeft + 28.5, y + 11.2, {
-    align: 'center',
-  });
-  doc.text(`Ref: ${receipt.receiptNumber}`, marginLeft + 28.5, y + 14.8, { align: 'center' });
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.8);
+  doc.setFontSize(8.2);
   doc.setTextColor(...PDF_PALETTE.primary);
   doc.text(
     companySettings?.footerText || 'Thank you for choosing eDrafter.',
-    marginLeft + 3.5,
-    y + 22.5
+    marginLeft + 4,
+    y + 12.5
   );
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.8);
+  doc.setFontSize(7.2);
   doc.setTextColor(...PDF_PALETTE.muted);
+  doc.text(
+    `${companySettings?.companyName || 'eDrafter Legal Solutions'}  |  Ref: ${receipt.receiptNumber}`,
+    marginLeft + 4,
+    y + 18
+  );
+
   const supportLine = [
     companySettings?.phone ? `Support: ${companySettings.phone}` : null,
     companySettings?.email || null,
@@ -827,43 +920,45 @@ export async function buildReceiptPdf(
     .filter(Boolean)
     .join('  |  ');
   if (supportLine) {
-    doc.text(supportLine, marginLeft + 3.5, y + 27);
+    doc.setFontSize(6.8);
+    doc.text(supportLine, marginLeft + 4, y + 23.5);
   }
 
-  // Center: Authorized Signatory
-  const sigCenterX = marginLeft + contentWidth - 54;
+  // Right: Handwritten Signature Image + Authorized Signatory
+  const sigBoxCenterX = rightX - 31;
+  const maxSigW = 48;
+  const maxSigH = 15.5;
+  if (signatureAsset?.dataUrl) {
+    const aspect = signatureAsset.width / Math.max(1, signatureAsset.height);
+    let drawW = maxSigH * aspect;
+    let drawH = maxSigH;
+    if (drawW > maxSigW) {
+      drawW = maxSigW;
+      drawH = drawW / Math.max(0.01, aspect);
+    }
+    const sigX = sigBoxCenterX - drawW / 2;
+    const sigY = y + 2.2 + (maxSigH - drawH) / 2;
+    doc.addImage(signatureAsset.dataUrl, 'PNG', sigX, sigY, drawW, drawH, 'edrafter-sig', 'FAST');
+  }
+
+  doc.setDrawColor(...PDF_PALETTE.border);
+  doc.line(sigBoxCenterX - 24, y + 18.8, sigBoxCenterX + 24, y + 18.8);
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.8);
   doc.setTextColor(...PDF_PALETTE.primary);
-  doc.text(`For ${companySettings?.companyName || 'eDrafter Legal Solutions'}`, sigCenterX, y + 7, {
+  doc.text(`For ${companySettings?.companyName || 'eDrafter Legal Solutions'}`, sigBoxCenterX, y + 23.2, {
     align: 'center',
   });
-  doc.setDrawColor(...PDF_PALETTE.border);
-  doc.line(sigCenterX - 20, y + 19, sigCenterX + 20, y + 19);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.2);
+  doc.setFontSize(7.1);
   doc.setTextColor(...PDF_PALETTE.muted);
   doc.text(
     companySettings?.authorizedSignatory || 'Authorized Signatory',
-    sigCenterX,
-    y + 23.5,
+    sigBoxCenterX,
+    y + 27.4,
     { align: 'center' }
   );
-
-  // Right: QR Code
-  const qrBoxSize = 21.5;
-  const qrX = rightX - qrBoxSize - 3.5;
-  const qrY = y + 2.8;
-  if (qrDataUrl) {
-    doc.addImage(qrDataUrl, 'PNG', qrX, qrY, qrBoxSize, qrBoxSize);
-  } else {
-    doc.setDrawColor(...PDF_PALETTE.border);
-    doc.rect(qrX, qrY, qrBoxSize, qrBoxSize);
-  }
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.2);
-  doc.setTextColor(...PDF_PALETTE.muted);
-  doc.text('Scan to Verify Online', qrX + qrBoxSize / 2, y + 28.2, { align: 'center' });
 
   // Page numbering pass across all pages
   const totalPages = doc.getNumberOfPages();

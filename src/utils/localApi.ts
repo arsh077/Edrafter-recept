@@ -155,7 +155,7 @@ function buildSeedStore(): LocalStore {
       'Document preparation and delivery timelines depend on the selected service and receipt of complete information.',
       'Draft documents are shared for customer review and approval prior to final execution or dispatch.',
       'Any refund will be governed by the applicable service-specific refund policy and Indian law.',
-      'This payment receipt is system-generated and verifiable online via the embedded QR code.',
+      'This payment receipt is system-generated and bears the authorized signature.',
     ],
     serviceCategories: [
       'E-Stamp Paper',

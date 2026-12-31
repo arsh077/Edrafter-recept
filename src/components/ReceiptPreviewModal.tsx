@@ -3,19 +3,22 @@ import {
   Check,
   Copy,
   Download,
-  ExternalLink,
   History,
   Mail,
   MessageSquare,
   Printer,
   RotateCcw,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import type { ReceiptDetailBundle } from '../types/portal';
 import { formatInr } from '../utils/finance';
-import { downloadReceiptPdf, getSyncedBreakdownItems } from '../utils/pdfReceipt';
+import {
+  AUTHORIZED_SIGNATURE_URL,
+  downloadReceiptPdf,
+  getSyncedBreakdownItems,
+  sanitizeReceiptTerms,
+} from '../utils/pdfReceipt';
 import { BRAND_LOGO_URL, ErrorBanner, StatusTag } from './UiPrimitives';
 
 export function ReceiptPreviewModal({
@@ -498,45 +501,26 @@ export function ReceiptPreviewModal({
                   <span className="font-medium text-[#25212B]">{bundle.receipt.amountInWords}</span>
                 </div>
 
-                {/* FOOTER: TERMS + QR CODE + SIGNATORY */}
-                <footer className="mt-6 pt-5 border-t border-[#E8E6EC] flex flex-col sm:flex-row justify-between gap-6">
+                {/* FOOTER: TERMS + AUTHORIZED SIGNATURE */}
+                <footer className="mt-6 pt-5 border-t border-[#E8E6EC] flex flex-col sm:flex-row justify-between items-start sm:items-end gap-6">
                   <div className="flex-1 space-y-2">
                     <p className="text-xs font-semibold text-[#25212B]">
                       Received with thanks. We acknowledge receipt of the above-mentioned payment.
                     </p>
                     <ul className="text-[11px] text-[#777481] space-y-0.5 list-disc pl-4">
-                      {(bundle.companySettings?.termsAndConditions || []).map((term, idx) => (
+                      {sanitizeReceiptTerms(bundle.companySettings?.termsAndConditions || []).map((term, idx) => (
                         <li key={idx}>{term}</li>
                       ))}
                     </ul>
                   </div>
 
-                  <div className="flex sm:flex-col items-center sm:items-end justify-between gap-4 shrink-0">
-                    <div className="text-center border border-[#E8E6EC] p-2 rounded bg-white">
-                      {bundle.qrCodeDataUrl && (
-                        <img
-                          src={bundle.qrCodeDataUrl}
-                          alt="QR code for online receipt verification"
-                          className="w-24 h-24 mx-auto"
-                        />
-                      )}
-                      <p className="text-[10px] text-[#777481] mt-1">Scan to Verify</p>
-                      <a
-                        href={`/verify-receipt/${bundle.receipt.verificationToken}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="no-print inline-flex items-center gap-1 text-[10px] text-[#008C98] hover:underline mt-0.5"
-                      >
-                        <span>Verify Page</span>
-                        <ExternalLink className="w-2.5 h-2.5" />
-                      </a>
-                    </div>
-
-                    <div className="text-right">
-                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-[#008C98]/40 rounded text-[10px] font-semibold text-[#008C98] mb-2">
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>DIGITALLY VERIFIED RECEIPT</span>
-                      </div>
+                  <div className="flex flex-col items-center shrink-0 text-center w-full sm:w-52">
+                    <img
+                      src={AUTHORIZED_SIGNATURE_URL}
+                      alt="Authorized Signatory Signature"
+                      className="h-24 w-auto object-contain mix-blend-multiply -mb-3"
+                    />
+                    <div className="w-full border-t border-[#E8E6EC] pt-1.5">
                       <p className="text-xs font-semibold text-[#310D35]">
                         For {bundle.companySettings?.companyName || 'eDrafter Legal Solutions'}
                       </p>
